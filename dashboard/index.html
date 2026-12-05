@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="2" opacity="0.35"/><circle cx="20" cy="20" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity="0.6"/><path d="M20 20 L33 9" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="27" cy="25" r="3" fill="currentColor"/><circle cx="20" cy="20" r="2.4" fill="currentColor"/></svg>
+      <div>
+        <h1>Token Launch Radar</h1>
+        <p class="tagline">Protocols that record no token yet, priced from the market's own comps — and how to farm each one.</p>
+      </div>
+    </div>
+    <div class="snapshot-badge" id="snapshot-badge">Loading snapshot…</div>
+  </div>
+</header>
+
+<main>
+  <section class="kpis" id="kpis" aria-label="Radar summary"></section>
+
+  <section class="panel board-panel" aria-label="Ranked board">
+    <div class="panel-head">
+      <h2>The board</h2>
+      <p class="panel-sub" id="board-sub"></p>
+    </div>
+    <form class="controls" id="controls">
+      <label class="ctl grow">Search
+        <input type="search" id="f-search" placeholder="Name or slug…" autocomplete="off">
+      </label>
+      <label class="ctl">Category
+        <select id="f-category"></select>
+      </label>
+      <label class="ctl">Chain
+        <select id="f-chain"></select>
+      </label>
+      <label class="ctl">Tier
+        <select id="f-tier">
+          <option value="">All tiers</option>
+          <option>Watchlist</option>
+          <option>Above-floor find</option>
+          <option>Early</option>
+        </select>
+      </label>
+      <label class="ctl">Momentum
+        <select id="f-momentum">
+          <option value="">Any momentum</option>
+          <option>Surging</option>
+          <option>Rising</option>
+          <option>Flat</option>
+          <option>Cooling</option>
+          <option>Falling</option>
+          <option>Unreported</option>
+        </select>
+      </label>
+      <label class="ctl">Sort by
+        <select id="f-sort">
+          <option value="rank">Rank (implied value)</option>
+          <option value="tvl">TVL</option>
+          <option value="growth">7-day growth</option>
+          <option value="age">Age, oldest first</option>
+          <option value="farm">Farm score</option>
+          <option value="readiness">Launch readiness</option>
+          <option value="density">Value per $1 TVL</option>
+        </select>
+      </label>
+      <label class="ctl check"><input type="checkbox" id="f-watchlist"> Watchlist only</label>
+    </form>
+    <p class="result-count" id="result-count" role="status"></p>
+    <div class="table-wrap">
+      <table class="board" id="board-table">
+        <thead><tr>
+          <th data-sort="rank">Rank</th>
+          <th>Protocol</th>
+          <th>Category</th>
+          <th data-sort="tvl">TVL</th>
+          <th data-sort="growth">7-day</th>
+          <th data-sort="age">Age</th>
+          <th>Multiple</th>
+          <th data-sort="rank">Implied value</th>
+          <th data-sort="farm">Farm score</th>
+        </tr></thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+    <p class="mini-note">Click any row for its detail view: the full pricing breakdown and the step-by-step farm plan with costs and times.</p>
+  </section>
+
+  <section class="panel detail-panel" id="detail" aria-label="Protocol detail" hidden></section>
+
+  <section class="panel model-panel" aria-label="How the implied value is priced">
+    <div class="panel-head">
+      <h2>How the price is built <span class="model-version" id="model-version"></span></h2>
+      <p class="panel-sub">Every number below comes from the sealed snapshot itself. No protocol is priced by name; the same five factors price all rows, and each detail view shows its own arithmetic.</p>
+    </div>
+    <div class="formula" id="formula"></div>
+    <div class="sandbox" id="sandbox">
+      <div class="sb-title">Model sandbox <span>— drag a slider to reprice all 198 rows live and watch the ranks move. The submitted board.json keeps Compass v2; this is for testing how much the ranking leans on each factor.</span></div>
+      <label class="sb-ctl">Growth weight <output id="sb-growth-out">0.35</output>
+        <input type="range" id="sb-growth" min="0" max="0.8" step="0.05" value="0.35">
+      </label>
+      <label class="sb-ctl">Sublinear TVL exponent <output id="sb-sub-out">0.08</output>
+        <input type="range" id="sb-sub" min="0" max="0.2" step="0.01" value="0.08">
+      </label>
+      <label class="sb-ctl">Age maturity range <output id="sb-age-out">0.28</output>
+        <input type="range" id="sb-age" min="0" max="0.5" step="0.02" value="0.28">
+      </label>
+      <button class="sb-reset" id="sb-reset" type="button">Reset to Compass v2</button>
+      <span class="sb-active" id="sb-active" hidden>Sandbox active — board shows sandbox prices</span>
+      <div class="sb-title" id="stability-note" style="font-weight:400;color:var(--muted)"></div>
+    </div>
+    <div class="model-grid">
+      <div>
+        <h3>Category comps priced from live tokens</h3>
+        <p class="mini-note" id="comps-note"></p>
+        <div class="comps-wrap"><table class="comps" id="comps-table"></table></div>
+      </div>
+      <div>
+        <h3>Implied value by category</h3>
+        <div id="category-chart"></div>
+        <h3 class="spaced">TVL against implied value <span class="mini-note">(log–log; gold dots are the watchlist)</span></h3>
+        <div id="scatter"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel live-panel" aria-label="Live token comps">
+    <div class="panel-head">
+      <h2>Live tokens — the comps, kept apart</h2>
+      <p class="panel-sub">These protocols already trade, so the market prices them and the board never ranks them. Their market-cap-to-TVL ratios are what the model above is calibrated on.</p>
+    </div>
+    <div class="table-wrap"><table class="live" id="live-table"></table></div>
+  </section>
+
+  <footer class="foot">
+    <p id="foot-source"></p>
+    <p>“Records no token” means the snapshot carries no market cap, CoinGecko id or symbol for a protocol — a fact about the record, not proof that no token exists. Implied value is this model's claim about what a launch would be worth if the record stayed as it is; it does not predict whether or when a token is issued. Farm plans are a starting point for research, not financial advice: verify contract addresses on each protocol's own site and never pay to claim.</p>
+  </footer>
+</main>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
