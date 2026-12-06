@@ -72,6 +72,11 @@
       </label>
       <label class="ctl check"><input type="checkbox" id="f-watchlist"> Watchlist only</label>
     </form>
+    <div class="rank-toggle" role="group" aria-label="Rank view">
+      <span>Rank view:</span>
+      <button type="button" id="rv-implied" class="rv-btn active">Implied value</button>
+      <button type="button" id="rv-ev" class="rv-btn">Expected value (probability-weighted)</button>
+    </div>
     <p class="result-count" id="result-count" role="status"></p>
     <div class="table-wrap">
       <table class="board" id="board-table">
