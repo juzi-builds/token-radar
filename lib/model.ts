@@ -53,14 +53,18 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'Compass v3';
+export const MODEL_VERSION = 'Compass v4';
 
 export const MODEL = {
   comp_min_tvl_usd: 10_000_000,
   ratio_winsor_low: 0.01,
   ratio_winsor_high: 2.0,
-  shrink_k_strong: 10,
-  shrink_k_weak: 5,
+  // Chosen by leave-one-out validation on the 101 live protocols: k=20/10
+  // beat k=10/5 on every LOO metric (median |log10 error| 0.641 vs 0.658,
+  // within-2x 26.7% vs 22.8%, Spearman 0.341 vs 0.332) and lifts category
+  // comps above the global-median baseline on within-2x.
+  shrink_k_strong: 20,
+  shrink_k_weak: 10,
   strong_below_n: 5,
   multiple_floor: 0.03,
   multiple_cap: 0.85,
@@ -462,6 +466,10 @@ export interface LaunchModel {
   brier: number;
   base_rate: number;
   trained_on: number;
+  // Out-of-fold reliability: quintile bins of predicted probability vs the
+  // observed token-record rate in each bin. A calibrated model tracks the
+  // diagonal; this is shown on the dashboard rather than asserted.
+  calibration: { bin: string; n: number; predicted: number; observed: number }[];
 }
 
 function slugHash(slug: string): number {
@@ -552,6 +560,14 @@ export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probab
   for (const a of pos) for (const b of neg) wins += a > b ? 1 : a === b ? 0.5 : 0;
   const auc = wins / (pos.length * neg.length);
   const brier = oof.reduce((s, p, i) => s + (p - y[i]!) ** 2, 0) / oof.length;
+  const calibration = Array.from({ length: 5 }, (_, b) => {
+    const lo = b / 5;
+    const hi = (b + 1) / 5;
+    const idx = oof.map((p, i) => i).filter((i) => oof[i]! >= lo && (b === 4 ? oof[i]! <= hi : oof[i]! < hi));
+    const predicted = idx.length ? idx.reduce((s, i) => s + oof[i]!, 0) / idx.length : 0;
+    const observed = idx.length ? idx.reduce((s, i) => s + y[i]!, 0) / idx.length : 0;
+    return { bin: `${Math.round(lo * 100)}–${Math.round(hi * 100)}%`, n: idx.length, predicted: round4(predicted), observed: round4(observed) };
+  });
   const full = fit(all.map((_, i) => i));
   return {
     model: {
@@ -561,6 +577,7 @@ export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probab
       brier: round4(brier),
       base_rate: round4(globalRate),
       trained_on: all.length,
+      calibration,
     },
     probability: (p) => clamp(predict(full, launchFeatures(p, snapshot, baseRate(p))), 0.01, 0.99),
   };

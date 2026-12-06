@@ -245,7 +245,16 @@
     var gasEst = 12 * 2.5;
     var net = gross - gasEst;
     var breakeven = (gasEst * wallets) / (effImplied * share);
-    return '<div class="farm-econ"><b>Farm economics, assumptions stated.</b> This plan deploys <b>$' + r.farm_capital_usd + '</b> (recoverable; only gas is spent, roughly $' + gasEst + ' over the plan). If a launch distributes <b>5%</b> of its value to farmers and <b>20,000</b> wallets farm comparably, expected gross per wallet = EV ' + money(Math.round(ev)) + ' × 5% / 20,000 ≈ <b>' + money(Math.round(gross)) + '</b>, net of gas ≈ <b>' + money(Math.round(net)) + '</b>. At that capture rate the plan breaks even if the true launch probability exceeds <b>' + (breakeven * 100).toFixed(1) + '%</b> — the fitted probability here is ' + Math.round(r.launch_probability * 100) + '%. Change the share or wallet count and the conclusion moves; the arithmetic is shown so it can be challenged.</div>';
+    var shares = [0.02, 0.05, 0.10];
+    var walletCounts = [5000, 20000, 50000];
+    var grid = '<table class="econ-grid"><tr><th>Net / wallet</th>' + walletCounts.map(function (w) { return '<th>' + (w / 1000) + 'k wallets</th>'; }).join('') + '</tr>' +
+      shares.map(function (s) {
+        return '<tr><th>' + Math.round(s * 100) + '% share</th>' + walletCounts.map(function (w) {
+          var n = (ev * s) / w - gasEst;
+          return '<td class="' + (n >= 0 ? 'pos' : 'neg') + '">' + money(Math.round(n)) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</table>';
+    return '<div class="farm-econ"><b>Farm economics, assumptions stated.</b> This plan deploys <b>$' + r.farm_capital_usd + '</b> (recoverable; only gas is spent, roughly $' + gasEst + ' over the plan). If a launch distributes <b>5%</b> of its value to farmers and <b>20,000</b> wallets farm comparably, expected gross per wallet = EV ' + money(Math.round(ev)) + ' × 5% / 20,000 ≈ <b>' + money(Math.round(gross)) + '</b>, net of gas ≈ <b>' + money(Math.round(net)) + '</b>. At that capture rate the plan breaks even if the true launch probability exceeds <b>' + (breakeven * 100).toFixed(1) + '%</b> — the fitted probability here is ' + Math.round(r.launch_probability * 100) + '%. The grid stress-tests the two guesses that matter (community share × competing wallets); every cell is net of the same gas estimate, so the conclusion\'s fragility is visible rather than hidden.' + grid + '</div>';
   }
 
   function showDetail(slug, scroll) {
@@ -262,8 +271,9 @@
     var baseValue = r.tvl_usd * m.multiple;
     var density = (effImplied / r.tvl_usd).toFixed(3);
     var range = rankRange(r);
+    var evRank = rows.slice().sort(function (a, b) { return b.expected_value_usd - a.expected_value_usd; }).findIndex(function (x) { return x.slug === r.slug; }) + 1;
     var facts = [
-      ['Rank', '#' + r.rank + ' of ' + rows.length],
+      ['Rank', '#' + r.rank + ' of ' + rows.length + ' (by implied value) · #' + evRank + ' by expected value'],
       ['Tier', r.tier],
       ['Category', r.category || 'Uncategorised'],
       ['Chains', r.chains.join(', ') || '—'],
@@ -362,6 +372,22 @@
           c.weight > 0 ? 'higher → more likely to record a token' : 'higher → less likely';
         return '<tr><td>' + esc(c.feature) + '</td><td>' + c.weight.toFixed(3) + '</td><td>' + reads + '</td></tr>';
       }).join('') + '</tbody>';
+    // Out-of-fold calibration: predicted probability vs observed token-record
+    // rate per quintile bin. Bars hugging the diagonal mean the probabilities
+    // mean what they say.
+    var CW = 520, CH = 240, cpad = 40;
+    var CX = function (v) { return cpad + v * (CW - cpad - 14); };
+    var CY = function (v) { return CH - cpad - v * (CH - cpad - 14); };
+    var csvg = '<svg viewBox="0 0 ' + CW + ' ' + CH + '" role="img" aria-label="Launch probability calibration" style="width:100%;height:auto">';
+    csvg += '<line x1="' + CX(0) + '" y1="' + CY(0) + '" x2="' + CX(1) + '" y2="' + CY(1) + '" stroke="#e8b64c" stroke-width="1.5" stroke-dasharray="5 4"/>';
+    L.calibration.forEach(function (b) {
+      if (!b.n) return;
+      csvg += '<circle cx="' + CX(b.predicted).toFixed(1) + '" cy="' + CY(b.observed).toFixed(1) + '" r="5" fill="#3ec6b8" fill-opacity="0.85"><title>' + b.bin + ': predicted ' + Math.round(b.predicted * 100) + '%, observed ' + Math.round(b.observed * 100) + '% (n=' + b.n + ')</title></circle>';
+      csvg += '<text x="' + CX(b.predicted).toFixed(1) + '" y="' + (CY(b.observed) - 10).toFixed(1) + '" fill="#8b96b0" font-size="10" text-anchor="middle">' + Math.round(b.observed * 100) + '%</text>';
+    });
+    csvg += '<text x="' + (CW - 10) + '" y="' + (CH - 12) + '" fill="#8b96b0" font-size="11" text-anchor="end">predicted probability →</text>';
+    csvg += '<text x="12" y="18" fill="#8b96b0" font-size="11">observed token-record rate ↑</text></svg>';
+    $('calibration').innerHTML = '<h4>Calibration (out-of-fold)</h4>' + csvg + '<p class="mini-note">Each dot is a probability quintile from held-out folds: mean prediction against the share that actually records a token. Dots on the dashed diagonal mean a "30%" from this model happens about 30% of the time — the board\'s expected values lean on that.</p>';
   })();
 
   // ---- full ledger ----------------------------------------------------------
