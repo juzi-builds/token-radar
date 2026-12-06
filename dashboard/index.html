@@ -64,6 +64,8 @@
           <option value="growth">7-day growth</option>
           <option value="age">Age, oldest first</option>
           <option value="farm">Farm score</option>
+          <option value="expected">Expected value (implied × probability)</option>
+          <option value="probability">Launch probability</option>
           <option value="readiness">Launch readiness</option>
           <option value="density">Value per $1 TVL</option>
         </select>
@@ -99,7 +101,7 @@
     </div>
     <div class="formula" id="formula"></div>
     <div class="sandbox" id="sandbox">
-      <div class="sb-title">Model sandbox <span>— drag a slider to reprice all 198 rows live and watch the ranks move. The submitted board.json keeps Compass v2; this is for testing how much the ranking leans on each factor.</span></div>
+      <div class="sb-title">Model sandbox <span>— drag a slider to reprice all 198 rows live and watch the ranks move. The submitted board.json keeps Compass v3; this is for testing how much the ranking leans on each factor.</span></div>
       <label class="sb-ctl">Growth weight <output id="sb-growth-out">0.35</output>
         <input type="range" id="sb-growth" min="0" max="0.8" step="0.05" value="0.35">
       </label>
@@ -109,7 +111,7 @@
       <label class="sb-ctl">Age maturity range <output id="sb-age-out">0.28</output>
         <input type="range" id="sb-age" min="0" max="0.5" step="0.02" value="0.28">
       </label>
-      <button class="sb-reset" id="sb-reset" type="button">Reset to Compass v2</button>
+      <button class="sb-reset" id="sb-reset" type="button">Reset to Compass v3</button>
       <span class="sb-active" id="sb-active" hidden>Sandbox active — board shows sandbox prices</span>
       <div class="sb-title" id="stability-note" style="font-weight:400;color:var(--muted)"></div>
     </div>
@@ -126,6 +128,45 @@
         <div id="scatter"></div>
       </div>
     </div>
+    <h3 class="spaced">Does the model hold up out of sample?</h3>
+    <p class="mini-note">Two honest tests, both computed from the sealed snapshot at build time. First, the comps pricing is run leave-one-out on the live tokens: each live market cap is predicted from its category multiple recomputed without it, through the same factor chain the board uses. Second, the launch-probability model (a logistic fit on the snapshot's own token records) is scored by 5-fold cross-validation. Crypto market-cap-to-TVL ratios are genuinely dispersed, so the bands are wide on purpose — the radar's job is ordering plausible launch scale, not pretending to price a token to the dollar.</p>
+    <div class="validation-grid">
+      <div>
+        <div id="validation-metrics"></div>
+        <div id="validation-scatter"></div>
+      </div>
+      <div>
+        <h3>Launch probability — fitted, not asserted</h3>
+        <p class="mini-note" id="launch-note"></p>
+        <div class="comps-wrap"><table class="comps" id="launch-table"></table></div>
+        <p class="mini-note">Expected value on the board is implied value × this probability. It answers a different question from the rank: not "how big if it launches" but "how much launch value to expect, given how often protocols like this one record a token at all".</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel ledger-panel" aria-label="Full snapshot ledger">
+    <div class="panel-head">
+      <h2>The full ledger — all 758 snapshot protocols</h2>
+      <p class="panel-sub">Every protocol in the sealed snapshot, classified: ranked on the board, used as a live comp, or set aside with the reason. Nothing is silently dropped.</p>
+    </div>
+    <div class="ledger-counts" id="ledger-counts"></div>
+    <form class="controls" id="ledger-controls">
+      <label class="ctl grow">Search ledger
+        <input type="search" id="l-search" placeholder="Name or slug…" autocomplete="off">
+      </label>
+      <label class="ctl">Class
+        <select id="l-class">
+          <option value="">All classes</option>
+          <option value="ranked">Ranked on the board</option>
+          <option value="live-comp">Live comps</option>
+          <option value="token-no-comp">Token, under comp floor</option>
+          <option value="token-unpriced">Token recorded, unpriced</option>
+          <option value="product">Products set aside</option>
+        </select>
+      </label>
+    </form>
+    <p class="result-count" id="ledger-count" role="status"></p>
+    <div class="table-wrap"><table class="live" id="ledger-table"></table></div>
   </section>
 
   <section class="panel live-panel" aria-label="Live token comps">
@@ -138,7 +179,7 @@
 
   <footer class="foot">
     <p id="foot-source"></p>
-    <p>“Records no token” means the snapshot carries no market cap, CoinGecko id or symbol for a protocol — a fact about the record, not proof that no token exists. Implied value is this model's claim about what a launch would be worth if the record stayed as it is; it does not predict whether or when a token is issued. Farm plans are a starting point for research, not financial advice: verify contract addresses on each protocol's own site and never pay to claim.</p>
+    <p>“Records no token” means the snapshot carries no market cap, CoinGecko id or symbol for a protocol — a fact about the record, not proof that no token exists. Implied value is this model's claim about what a launch would be worth if the record stayed as it is. Launch probability is a logistic fit on which snapshot protocols record a token at all — a statement about records like this one, not a promise that any named protocol will issue a token. Farm plans are a starting point for research, not financial advice: verify contract addresses on each protocol's own site and never pay to claim.</p>
   </footer>
 </main>
 <script src="../data.js"></script>

@@ -53,7 +53,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'Compass v2';
+export const MODEL_VERSION = 'Compass v3';
 
 export const MODEL = {
   comp_min_tvl_usd: 10_000_000,
@@ -245,6 +245,9 @@ export interface BoardRow {
   band_high_usd: number;
   readiness: number;
   farm_score: number;
+  launch_probability: number;
+  expected_value_usd: number;
+  farm_capital_usd: number;
   model: {
     multiple: number;
     comp_live_n: number;
@@ -443,6 +446,270 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
+// ---------------------------------------------------------------------------
+// Launch probability: a logistic model fitted on the sealed snapshot itself.
+// The label is "records a token" (mcap, gecko id or symbol present). Features
+// are the snapshot's own fields plus the category's leave-one-out token base
+// rate, so the fit is reproducible from the input alone. Fitted by plain
+// gradient descent on standardised features; reported with 5-fold
+// cross-validated AUC and Brier score, folds assigned by a slug hash.
+// ---------------------------------------------------------------------------
+
+export interface LaunchModel {
+  coefficients: { feature: string; weight: number }[];
+  intercept: number;
+  auc: number;
+  brier: number;
+  base_rate: number;
+  trained_on: number;
+}
+
+function slugHash(slug: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < slug.length; i++) {
+    h ^= slug.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function launchFeatures(p: SnapshotProtocol, snapshot: Snapshot, baseRate: number): number[] {
+  const age = ageDays(snapshot.as_of, p.listed_at);
+  const ageScore = age === null ? 0.5 : Math.log1p(Math.min(age, MODEL.age_cap_days)) / Math.log1p(MODEL.age_cap_days);
+  const momentum = p.change_7d === null ? 0 : Math.tanh(clamp(p.change_7d, -80, 150) / MODEL.growth_scale_pct);
+  return [
+    Math.log10(Math.max(p.tvl_usd, 1) / 1_000_000),
+    ageScore,
+    momentum,
+    Math.log2(1 + p.chains.length),
+    baseRate,
+  ];
+}
+
+const LAUNCH_FEATURES = ['log TVL', 'age score', '7d momentum (tanh)', 'log chain count', 'category token base rate'];
+
+export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probability: (p: SnapshotProtocol) => number } {
+  const all = snapshot.protocols;
+  const label = (p: SnapshotProtocol): number => (recordsNoToken(p) ? 0 : 1);
+  const globalRate = all.reduce((s, p) => s + label(p), 0) / all.length;
+  const catStats = new Map<string, { n: number; tokens: number }>();
+  for (const p of all) {
+    const key = p.category ?? 'Uncategorised';
+    const s = catStats.get(key) ?? { n: 0, tokens: 0 };
+    s.n++;
+    s.tokens += label(p);
+    catStats.set(key, s);
+  }
+  // Leave-one-out category base rate, shrunk toward the global rate (k=8).
+  const baseRate = (p: SnapshotProtocol): number => {
+    const s = catStats.get(p.category ?? 'Uncategorised')!;
+    return (s.tokens - label(p) + 8 * globalRate) / (s.n - 1 + 8);
+  };
+  const X = all.map((p) => launchFeatures(p, snapshot, baseRate(p)));
+  const y = all.map(label);
+  const dims = LAUNCH_FEATURES.length;
+  const mean = Array.from({ length: dims }, (_, j) => X.reduce((s, x) => s + x[j]!, 0) / X.length);
+  const std = Array.from({ length: dims }, (_, j) => {
+    const v = X.reduce((s, x) => s + (x[j]! - mean[j]!) ** 2, 0) / X.length;
+    return Math.sqrt(v) || 1;
+  });
+  const Z = X.map((x) => x.map((v, j) => (v - mean[j]!) / std[j]!));
+  const fit = (idx: number[]): { w: number[]; b: number } => {
+    const w = new Array(dims).fill(0);
+    let b = 0;
+    for (let iter = 0; iter < 400; iter++) {
+      const gw = new Array(dims).fill(0);
+      let gb = 0;
+      for (const i of idx) {
+        let z = b;
+        for (let j = 0; j < dims; j++) z += w[j]! * Z[i]![j]!;
+        const err = 1 / (1 + Math.exp(-z)) - y[i]!;
+        for (let j = 0; j < dims; j++) gw[j] += err * Z[i]![j]!;
+        gb += err;
+      }
+      for (let j = 0; j < dims; j++) w[j] -= 0.5 * (gw[j]! / idx.length + 0.01 * w[j]!);
+      b -= 0.5 * (gb / idx.length);
+    }
+    return { w, b };
+  };
+  const predict = (f: { w: number[]; b: number }, x: number[]): number => {
+    let z = f.b;
+    for (let j = 0; j < dims; j++) z += f.w[j]! * ((x[j]! - mean[j]!) / std[j]!);
+    return 1 / (1 + Math.exp(-z));
+  };
+  // 5-fold cross-validation for honest out-of-sample scores.
+  const oof = new Array(all.length).fill(0);
+  for (let fold = 0; fold < 5; fold++) {
+    const train = all.map((_, i) => i).filter((i) => slugHash(all[i]!.slug) % 5 !== fold);
+    const f = fit(train);
+    all.forEach((p, i) => {
+      if (slugHash(p.slug) % 5 === fold) oof[i] = predict(f, X[i]!);
+    });
+  }
+  const pos = oof.filter((_, i) => y[i] === 1);
+  const neg = oof.filter((_, i) => y[i] === 0);
+  let wins = 0;
+  for (const a of pos) for (const b of neg) wins += a > b ? 1 : a === b ? 0.5 : 0;
+  const auc = wins / (pos.length * neg.length);
+  const brier = oof.reduce((s, p, i) => s + (p - y[i]!) ** 2, 0) / oof.length;
+  const full = fit(all.map((_, i) => i));
+  return {
+    model: {
+      coefficients: LAUNCH_FEATURES.map((feature, j) => ({ feature, weight: round4(full.w[j]! / std[j]!) })),
+      intercept: round4(full.b),
+      auc: round4(auc),
+      brier: round4(brier),
+      base_rate: round4(globalRate),
+      trained_on: all.length,
+    },
+    probability: (p) => clamp(predict(full, launchFeatures(p, snapshot, baseRate(p))), 0.01, 0.99),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Out-of-sample validation of the comps pricing: leave-one-out on the live
+// universe. Each live protocol's market cap is predicted from its category
+// multiple recomputed without it, through the same factor chain the board
+// uses. Reported against a naive global-median baseline.
+// ---------------------------------------------------------------------------
+
+export interface ValidationPoint {
+  name: string;
+  actual_usd: number;
+  predicted_usd: number;
+}
+
+export interface CompsValidation {
+  n: number;
+  median_abs_pct_error: number;
+  median_abs_log_error: number;
+  within_2x_share: number;
+  median_log_bias: number;
+  spearman: number;
+  band_coverage: number;
+  top10_precision: number;
+  baseline_median_abs_pct_error: number;
+  baseline_within_2x_share: number;
+  points: ValidationPoint[];
+}
+
+function spearmanOf(xs: number[], ys: number[]): number {
+  const ranks = (v: number[]): number[] => {
+    const order = v.map((_, i) => i).sort((a, b) => v[a]! - v[b]!);
+    const r = new Array(v.length).fill(0);
+    order.forEach((idx, rank) => { r[idx] = rank + 1; });
+    return r;
+  };
+  const rx = ranks(xs);
+  const ry = ranks(ys);
+  const n = xs.length;
+  let d2 = 0;
+  for (let i = 0; i < n; i++) d2 += (rx[i]! - ry[i]!) ** 2;
+  return 1 - (6 * d2) / (n * (n * n - 1));
+}
+
+export function validateComps(snapshot: Snapshot, comps: CompTable): CompsValidation {
+  const live = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= MODEL.comp_min_tvl_usd);
+  const winsorise = (r: number): number => clamp(r, MODEL.ratio_winsor_low, MODEL.ratio_winsor_high);
+  const byCat = new Map<string, SnapshotProtocol[]>();
+  for (const p of live) {
+    const key = p.category ?? 'Uncategorised';
+    const list = byCat.get(key) ?? [];
+    list.push(p);
+    byCat.set(key, list);
+  }
+  const factors = (p: SnapshotProtocol): number => {
+    const v = valueProtocol(p, snapshot, comps);
+    return v.sublinear * v.growth_factor * v.age_factor * v.breadth_factor;
+  };
+  const points: ValidationPoint[] = [];
+  const errs: number[] = [];
+  const baseErrs: number[] = [];
+  const logBias: number[] = [];
+  let within = 0;
+  let baseWithin = 0;
+  for (const p of live) {
+    const peers = byCat.get(p.category ?? 'Uncategorised')!.filter((x) => x.slug !== p.slug);
+    let multiple: number;
+    if (peers.length === 0) {
+      multiple = comps.global_median;
+    } else {
+      const med = median(peers.map((x) => winsorise(x.mcap_usd! / x.tvl_usd)));
+      const k = peers.length < MODEL.strong_below_n ? MODEL.shrink_k_strong : MODEL.shrink_k_weak;
+      multiple = clamp((peers.length * med + k * comps.global_median) / (peers.length + k), MODEL.multiple_floor, MODEL.multiple_cap);
+    }
+    const f = factors(p);
+    const predicted = p.tvl_usd * multiple * f;
+    const baseline = p.tvl_usd * comps.global_median * f;
+    const actual = p.mcap_usd!;
+    errs.push(Math.abs(predicted - actual) / actual);
+    baseErrs.push(Math.abs(baseline - actual) / actual);
+    logBias.push(Math.log10(predicted / actual));
+    if (predicted / actual >= 0.5 && predicted / actual <= 2) within++;
+    if (baseline / actual >= 0.5 && baseline / actual <= 2) baseWithin++;
+    points.push({ name: p.name, actual_usd: actual, predicted_usd: Math.round(predicted) });
+  }
+  points.sort((a, b) => b.actual_usd - a.actual_usd);
+  const actualTop20 = new Set([...points].slice(0, 20).map((pt) => pt.name));
+  const predictedTop10 = [...points].sort((a, b) => b.predicted_usd - a.predicted_usd).slice(0, 10);
+  return {
+    n: live.length,
+    median_abs_pct_error: round4(median(errs)),
+    median_abs_log_error: round4(median(logBias.map((v) => Math.abs(v)))),
+    within_2x_share: round4(within / live.length),
+    median_log_bias: round4(median(logBias)),
+    spearman: round4(spearmanOf(points.map((pt) => pt.predicted_usd), points.map((pt) => pt.actual_usd))),
+    band_coverage: round4(points.filter((pt) => pt.actual_usd >= pt.predicted_usd * MODEL.band_low && pt.actual_usd <= pt.predicted_usd * MODEL.band_high).length / live.length),
+    top10_precision: predictedTop10.filter((pt) => actualTop20.has(pt.name)).length,
+    baseline_median_abs_pct_error: round4(median(baseErrs)),
+    baseline_within_2x_share: round4(baseWithin / live.length),
+    points,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The full ledger: every snapshot protocol, classified. Ranked rows, live
+// comps, and everything set aside with its reason — so the board's coverage
+// can be audited against the whole snapshot.
+// ---------------------------------------------------------------------------
+
+export interface LedgerRow {
+  slug: string;
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  klass: 'ranked' | 'live-comp' | 'token-no-comp' | 'product' | 'token-unpriced';
+  detail: string;
+}
+
+export function exclusionReason(p: SnapshotProtocol): string {
+  if (p.category !== null && PRODUCT_CATEGORIES.has(p.category)) return `${p.category} — a wrapped, staked, bridged or exchange product of tokens that already trade`;
+  if (VERSIONED_NAME.test(p.name)) return 'version-suffixed name — a newer deployment of a protocol that already has a token';
+  if (PRODUCT_WORD.test(p.name)) return 'wrapped/staked product name';
+  if (EXCHANGE_PREFIXES.some((x) => p.name.startsWith(x))) return 'exchange-prefixed product';
+  return 'records no token but sits outside the rankable rule';
+}
+
+export function buildLedger(snapshot: Snapshot, board: BoardRow[]): LedgerRow[] {
+  const rankBySlug = new Map(board.map((r) => [r.slug, r.rank]));
+  return snapshot.protocols.map((p) => {
+    const rank = rankBySlug.get(p.slug);
+    if (rank !== undefined) {
+      return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, klass: 'ranked' as const, detail: `ranked #${rank} on the board` };
+    }
+    if (p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= MODEL.comp_min_tvl_usd) {
+      return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, klass: 'live-comp' as const, detail: `live comp at ${(p.mcap_usd / p.tvl_usd).toFixed(3)}x mcap/TVL` };
+    }
+    if (p.mcap_usd !== null && p.mcap_usd > 0) {
+      return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, klass: 'token-no-comp' as const, detail: 'records a token; TVL under the $10M comp floor, kept out of the multiples' };
+    }
+    if (!recordsNoToken(p)) {
+      return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, klass: 'token-unpriced' as const, detail: 'records a token (symbol or gecko id) with no market cap in the snapshot' };
+    }
+    return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, klass: 'product' as const, detail: exclusionReason(p) };
+  }).sort((a, b) => b.tvl_usd - a.tvl_usd);
+}
+
 export interface RadarData {
   as_of: string;
   source: string;
@@ -457,10 +724,15 @@ export interface RadarData {
   comps: CategoryComp[];
   rows: BoardRow[];
   live: LiveRow[];
+  launch_model: LaunchModel;
+  validation: CompsValidation;
+  ledger: LedgerRow[];
 }
 
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const comps = buildComps(snapshot);
+  const launch = fitLaunchModel(snapshot);
+  const validation = validateComps(snapshot, comps);
   const watchlist = new Set(snapshot.watchlist);
   const chosen = new Map<string, SnapshotProtocol>();
   for (const slug of snapshot.watchlist) {
@@ -493,6 +765,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       band_high_usd: v.band_high,
       readiness: v.readiness,
       farm_score: Math.round(0.55 * v.readiness + 0.45 * percentile * 100),
+      launch_probability: round4(launch.probability(p)),
+      expected_value_usd: Math.round(v.implied * launch.probability(p)),
+      farm_capital_usd: capitalFor(p),
       model: {
         multiple: v.multiple,
         comp_live_n: comp.live_n,
@@ -536,6 +811,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     comps: compRows,
     rows: board,
     live,
+    launch_model: launch.model,
+    validation,
+    ledger: buildLedger(snapshot, board),
   };
   return { board, radar };
 }

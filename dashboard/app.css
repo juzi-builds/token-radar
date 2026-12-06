@@ -78,6 +78,23 @@ h3.spaced { margin-top: 20px; }
 .sb-reset { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
 .sb-reset:hover { border-color: var(--teal); color: var(--teal); }
 .sb-active { color: var(--teal); font-size: 12.5px; }
+.prob-line { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.prob-line b { color: var(--teal); font-weight: 600; }
+.validation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 8px; }
+@media (max-width: 900px) { .validation-grid { grid-template-columns: 1fr; } }
+.metric-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; }
+.metric { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 128px; }
+.metric .mv { font-family: var(--mono); font-size: 19px; color: var(--gold); }
+.metric .ml { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+.ledger-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.ledger-counts span { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--muted); }
+.ledger-counts b { color: var(--text); font-family: var(--mono); }
+.klass { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.klass.ranked { color: var(--gold); border-color: rgba(232, 182, 76, 0.5); }
+.klass.live-comp { color: var(--teal); border-color: rgba(62, 198, 184, 0.5); }
+.klass.product { color: #e07a5f; }
+.farm-econ { background: var(--panel-2); border: 1px dashed rgba(232, 182, 76, 0.45); border-radius: 10px; padding: 12px 16px; margin: 14px 0; font-size: 13.5px; line-height: 1.65; }
+.farm-econ b { color: var(--gold); }
 .formula b { color: var(--gold); font-weight: 600; }
 .formula .f-note { color: var(--muted); }
 .model-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; }

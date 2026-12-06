@@ -52,7 +52,7 @@
     ['Watchlist covered', watchlistCovered + ' / ' + R.watchlist_size, 'the floor, never the ceiling', 'teal'],
     ['Above-floor finds', String(finds), 'pre-token, over the floor, off the watchlist', ''],
     ['Total implied value', money(totalImplied), 'median row ' + money(medianImplied), 'gold'],
-    ['Board TVL', money(totalTvl), 'priced at ' + (totalImplied / totalTvl).toFixed(2) + 'x blended', ''],
+    ['Total expected value', money(rows.reduce(function (s, r) { return s + r.expected_value_usd; }, 0)), 'implied × fitted launch probability · board TVL ' + money(totalTvl), 'teal'],
   ];
   $('kpis').innerHTML = kpis.map(function (k) {
     return '<div class="kpi ' + k[3] + '"><div class="kpi-label">' + k[0] + '</div><div class="kpi-value">' + k[1] + '</div><div class="kpi-note">' + k[2] + '</div></div>';
@@ -135,7 +135,7 @@
       sublinear: sub, growth_factor: growth, age_factor: ageF, breadth_factor: breadth,
     };
   }
-  // The board as currently priced: canonical Compass v2, or the sandbox's prices.
+  // The board as currently priced: canonical Compass v3, or the sandbox's prices.
   function viewRows() {
     if (!sandboxActive()) {
       return rows.map(function (r) { return { r: r, implied: r.implied_value_usd, rank: r.rank }; });
@@ -168,6 +168,8 @@
       if (key === 'farm') return b.r.farm_score - a.r.farm_score || a.rank - b.rank;
       if (key === 'readiness') return b.r.readiness - a.r.readiness || a.rank - b.rank;
       if (key === 'density') return (b.implied / b.r.tvl_usd) - (a.implied / a.r.tvl_usd) || a.rank - b.rank;
+      if (key === 'expected') return (b.implied * b.r.launch_probability) - (a.implied * a.r.launch_probability) || a.rank - b.rank;
+      if (key === 'probability') return b.r.launch_probability - a.r.launch_probability || a.rank - b.rank;
       return a.rank - b.rank;
     });
     return out;
@@ -190,7 +192,7 @@
     list = sorted(list);
     var shownImplied = list.reduce(function (s, v) { return s + v.implied; }, 0);
     $('result-count').textContent = 'Showing ' + list.length + ' of ' + rows.length + ' protocols · ' + money(shownImplied) + ' of implied value in view' +
-      (sandboxActive() ? ' · sandbox prices (Compass v2 rank in each row)' : '') +
+      (sandboxActive() ? ' · sandbox prices (Compass v3 rank in each row)' : '') +
       (state.category || state.chain || state.tier || state.momentum || q ? ' · filters active' : '');
     $('board-body').innerHTML = list.map(function (v) {
       var r = v.r;
@@ -204,7 +206,7 @@
         '<td class="' + gCls + '">' + pct(g) + '</td>' +
         '<td>' + ageText(r.age_days) + '</td>' +
         '<td>' + r.model.multiple.toFixed(3) + 'x</td>' +
-        '<td><span class="implied">' + money(v.implied) + '</span><span class="implied-bar"><i style="width:' + Math.max(1.5, (v.implied / effMax) * 100) + '%"></i></span></td>' +
+        '<td><span class="implied">' + money(v.implied) + '</span><span class="implied-bar"><i style="width:' + Math.max(1.5, (v.implied / effMax) * 100) + '%"></i></span><span class="prob-line">launch <b>' + Math.round(r.launch_probability * 100) + '%</b> · EV ' + money(Math.round(v.implied * r.launch_probability)) + '</span></td>' +
         '<td><span class="score">' + r.farm_score + '</span> <span class="momentum ' + esc(r.momentum) + '">' + esc(r.momentum) + '</span></td></tr>';
     }).join('');
     Array.prototype.forEach.call($('board-body').querySelectorAll('tr'), function (tr) {
@@ -230,6 +232,20 @@
     return '<li>' + esc(text) + '<div class="step-meta">' +
       (cost ? '<span class="chip">Cost: ' + esc(cost) + '</span>' : '') +
       (time ? '<span class="chip time">Time: ' + esc(time) + '</span>' : '') + '</div></li>';
+  }
+
+  // Farm economics under stated assumptions: a launch distributes a community
+  // share of its value across comparable farming wallets. Expected gross is
+  // EV x share / wallets; the plan's deployed capital stays the farmer's.
+  function farmEconHtml(r, effImplied) {
+    var ev = effImplied * r.launch_probability;
+    var share = 0.05;
+    var wallets = 20000;
+    var gross = (ev * share) / wallets;
+    var gasEst = 12 * 2.5;
+    var net = gross - gasEst;
+    var breakeven = (gasEst * wallets) / (effImplied * share);
+    return '<div class="farm-econ"><b>Farm economics, assumptions stated.</b> This plan deploys <b>$' + r.farm_capital_usd + '</b> (recoverable; only gas is spent, roughly $' + gasEst + ' over the plan). If a launch distributes <b>5%</b> of its value to farmers and <b>20,000</b> wallets farm comparably, expected gross per wallet = EV ' + money(Math.round(ev)) + ' × 5% / 20,000 ≈ <b>' + money(Math.round(gross)) + '</b>, net of gas ≈ <b>' + money(Math.round(net)) + '</b>. At that capture rate the plan breaks even if the true launch probability exceeds <b>' + (breakeven * 100).toFixed(1) + '%</b> — the fitted probability here is ' + Math.round(r.launch_probability * 100) + '%. Change the share or wallet count and the conclusion moves; the arithmetic is shown so it can be challenged.</div>';
   }
 
   function showDetail(slug, scroll) {
@@ -260,13 +276,15 @@
       ['Launch readiness', r.readiness + ' / 100'],
       ['Farm score', r.farm_score + ' / 100'],
       ['Rank under growth sweep', '#' + range[0] + ' – #' + range[1] + ' (growth weight 0 to 0.7)'],
+      ['Launch probability (fitted)', Math.round(r.launch_probability * 100) + '% — logistic fit on the snapshot, cross-validated AUC ' + R.launch_model.auc],
+      ['Expected value', money(r.expected_value_usd) + ' (implied × probability)'],
       ['Implied value per $1 TVL', '$' + density],
     ];
     $('detail').hidden = false;
     $('detail').innerHTML =
       '<div class="detail-head"><div><h2>#' + r.rank + ' · ' + esc(r.name) + tierBadge(r) + '</h2>' +
       '<p class="panel-sub">' + esc(r.slug) + ' · ' + esc(r.category || 'Uncategorised') + ' · ' + esc(r.chains.join(', ')) + '</p></div>' +
-      '<div class="detail-value"><div class="big">' + money(effImplied) + '</div><div class="band">' + (priced ? 'sandbox price · Compass v2: ' + money(r.implied_value_usd) : 'implied launch value · band ' + money(r.band_low_usd) + ' – ' + money(r.band_high_usd)) + '</div>' +
+      '<div class="detail-value"><div class="big">' + money(effImplied) + '</div><div class="band">' + (priced ? 'sandbox price · Compass v3: ' + money(r.implied_value_usd) : 'implied launch value · band ' + money(r.band_low_usd) + ' – ' + money(r.band_high_usd)) + '</div>' +
       '<button class="close-detail" id="close-detail" type="button">Close detail</button></div></div>' +
       '<div class="detail-grid"><div><h3>The pricing, factor by factor</h3>' +
       '<p class="mini-note">TVL × ' + m.multiple.toFixed(3) + 'x category multiple = ' + money(baseValue) + ' before adjustments. The multiple is the ' + esc(r.category || 'global') + ' median live mcap/TVL' + (m.comp_median_ratio === null ? ' (no live comps, global median used)' : ' (' + m.comp_median_ratio.toFixed(3) + ' across ' + m.comp_live_n + ' live comps)') + ', shrunk toward the global median ' + R.global_median + '.</p>' +
@@ -281,6 +299,7 @@
       '<table class="fact-table">' + facts.map(function (f) { return '<tr><td>' + f[0] + '</td><td>' + esc(f[1]) + '</td></tr>'; }).join('') + '</table></div>' +
       '<div><h3>Farm plan — ' + r.farm_steps.length + ' steps, with costs and times</h3>' +
       '<p class="mini-note">Sized from this protocol\'s own record: its category, its chains and their gas, its TVL tier and its age. Readiness ' + r.readiness + '/100 sets the holding window.</p>' +
+      farmEconHtml(r, effImplied) +
       '<ol class="farm-steps">' + r.farm_steps.map(stepHtml).join('') + '</ol></div></div>';
     $('close-detail').addEventListener('click', function () {
       $('detail').hidden = true;
@@ -299,6 +318,80 @@
       return '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.category || '—') + '</td><td>' + money(p.tvl_usd) + '</td><td>' + money(p.mcap_usd) + '</td><td>' + p.ratio.toFixed(3) + 'x</td><td class="' + (g === null ? '' : g >= 0 ? 'up' : 'down') + '">' + pct(g) + '</td></tr>';
     }).join('') + '</tbody>';
   $('foot-source').textContent = 'Source: ' + R.source + ' · Snapshot date ' + R.as_of + ' · Model ' + R.model_version + '.';
+
+  // ---- validation + launch model ------------------------------------------
+  (function () {
+    var V = R.validation;
+    var metrics = [
+      ['Leave-one-out n', String(V.n), 'live tokens repriced without themselves'],
+      ['Median log error', V.median_abs_log_error.toFixed(2) + ' dex', 'typical miss ≈ ' + Math.pow(10, V.median_abs_log_error).toFixed(1) + 'x — crypto comps are dispersed'],
+      ['Within 2x', Math.round(V.within_2x_share * 100) + '%', 'baseline (global median only): ' + Math.round(V.baseline_within_2x_share * 100) + '%'],
+      ['Top-10 precision', V.top10_precision + ' / 10', 'predicted top 10 landing in the actual top 20'],
+      ['Rank correlation', V.spearman.toFixed(2), 'predicted vs actual market cap, Spearman'],
+    ];
+    $('validation-metrics').innerHTML = '<div class="metric-row">' + metrics.map(function (m) {
+      return '<div class="metric"><div class="mv">' + m[1] + '</div><div class="ml"><b>' + m[0] + '</b><br>' + m[2] + '</div></div>';
+    }).join('') + '</div>';
+    // log-log scatter: actual (x) vs leave-one-out predicted (y), diagonal + 2x guides.
+    var pts = V.points;
+    var lo = Math.min.apply(null, pts.map(function (p) { return Math.log10(Math.min(p.actual_usd, p.predicted_usd)); }));
+    var hi = Math.max.apply(null, pts.map(function (p) { return Math.log10(Math.max(p.actual_usd, p.predicted_usd)); }));
+    var W = 520, H = 340, pad = 44;
+    var X = function (v) { return pad + ((v - lo) / (hi - lo)) * (W - pad - 12); };
+    var Y = function (v) { return H - pad - ((v - lo) / (hi - lo)) * (H - pad - 12); };
+    var d2 = Math.log10(2);
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Leave-one-out predicted against actual market cap" style="width:100%;height:auto">';
+    svg += '<line x1="' + X(lo) + '" y1="' + Y(lo) + '" x2="' + X(hi) + '" y2="' + Y(hi) + '" stroke="#e8b64c" stroke-width="1.5"/>';
+    svg += '<line x1="' + X(lo) + '" y1="' + Y(lo + d2) + '" x2="' + X(hi - d2) + '" y2="' + Y(hi) + '" stroke="#3a4560" stroke-dasharray="4 4"/>';
+    svg += '<line x1="' + X(lo + d2) + '" y1="' + Y(lo) + '" x2="' + X(hi) + '" y2="' + Y(hi - d2) + '" stroke="#3a4560" stroke-dasharray="4 4"/>';
+    pts.forEach(function (p) {
+      svg += '<circle cx="' + X(Math.log10(p.actual_usd)).toFixed(1) + '" cy="' + Y(Math.log10(p.predicted_usd)).toFixed(1) + '" r="3" fill="#3ec6b8" fill-opacity="0.75"><title>' + esc(p.name) + ': actual ' + money(p.actual_usd) + ', predicted ' + money(p.predicted_usd) + '</title></circle>';
+    });
+    svg += '<text x="' + (W - 10) + '" y="' + (H - 12) + '" fill="#8b96b0" font-size="11" text-anchor="end">actual market cap →</text>';
+    svg += '<text x="12" y="18" fill="#8b96b0" font-size="11">predicted (leave-one-out) ↑</text>';
+    svg += '<text x="' + (X(hi) - 4) + '" y="' + (Y(hi) + 16) + '" fill="#e8b64c" font-size="11" text-anchor="end">exact</text></svg>';
+    $('validation-scatter').innerHTML = svg + '<p class="mini-note">Each dot is a live token the model had to price without seeing itself. Dashed lines are the 2x corridor. The spread is the honest uncertainty the board\'s ×' + M.band_low + '–×' + M.band_high + ' bands are built to carry.</p>';
+
+    var L = R.launch_model;
+    $('launch-note').textContent = 'Logistic regression on all ' + L.trained_on + ' snapshot protocols (label: records a token). 5-fold cross-validated AUC ' + L.auc + ', Brier ' + L.brier + ' against a base rate of ' + Math.round(L.base_rate * 100) + '%. Coefficients are per unit of each feature; the category base rate is leave-one-out, so no protocol grades its own homework.';
+    $('launch-table').innerHTML =
+      '<thead><tr><th>Feature</th><th>Weight</th><th>Reads as</th></tr></thead><tbody>' +
+      L.coefficients.map(function (c) {
+        var reads = c.feature.indexOf('base rate') >= 0 ? 'categories where tokens are common launch more' :
+          c.feature.indexOf('momentum') >= 0 ? 'cross-sectionally, fading TVL correlates with a token already recorded' :
+          c.weight > 0 ? 'higher → more likely to record a token' : 'higher → less likely';
+        return '<tr><td>' + esc(c.feature) + '</td><td>' + c.weight.toFixed(3) + '</td><td>' + reads + '</td></tr>';
+      }).join('') + '</tbody>';
+  })();
+
+  // ---- full ledger ----------------------------------------------------------
+  var ledgerState = { search: '', klass: '' };
+  var KLASS_LABEL = { ranked: 'Ranked', 'live-comp': 'Live comp', 'token-no-comp': 'Token, under floor', 'token-unpriced': 'Token unpriced', product: 'Product set aside' };
+  (function () {
+    var counts = {};
+    R.ledger.forEach(function (x) { counts[x.klass] = (counts[x.klass] || 0) + 1; });
+    $('ledger-counts').innerHTML = Object.keys(KLASS_LABEL).map(function (k) {
+      return '<span>' + KLASS_LABEL[k] + ' <b>' + (counts[k] || 0) + '</b></span>';
+    }).join('') + '<span>Total <b>' + R.ledger.length + '</b></span>';
+  })();
+  function renderLedger() {
+    var q = ledgerState.search.trim().toLowerCase();
+    var list = R.ledger.filter(function (x) {
+      if (ledgerState.klass && x.klass !== ledgerState.klass) return false;
+      if (q && x.name.toLowerCase().indexOf(q) < 0 && x.slug.indexOf(q) < 0) return false;
+      return true;
+    });
+    var shown = list.slice(0, 120);
+    $('ledger-count').textContent = 'Showing ' + shown.length + ' of ' + list.length + ' matching protocols (largest TVL first)' + (list.length > shown.length ? ' — refine the search to see the rest' : '');
+    $('ledger-table').innerHTML =
+      '<thead><tr><th>Protocol</th><th>Category</th><th>TVL</th><th>Class</th><th>Why</th></tr></thead><tbody>' +
+      shown.map(function (x) {
+        return '<tr><td>' + esc(x.name) + '<span class="proto-slug">' + esc(x.slug) + '</span></td><td>' + esc(x.category || '—') + '</td><td>' + money(x.tvl_usd) + '</td><td><span class="klass ' + x.klass + '">' + KLASS_LABEL[x.klass] + '</span></td><td>' + esc(x.detail) + '</td></tr>';
+      }).join('') + '</tbody>';
+  }
+  $('l-search').addEventListener('input', function (e) { ledgerState.search = e.target.value; renderLedger(); });
+  $('l-class').addEventListener('change', function (e) { ledgerState.klass = e.target.value; renderLedger(); });
+  renderLedger();
 
   // ---- wiring -------------------------------------------------------------
   function bind(id, key, isCheck) {
