@@ -1,4 +1,4 @@
-// Compass v5 — the token launch radar's valuation model.
+// Compass v6 — the token launch radar's valuation model.
 //
 // One sealed DefiLlama snapshot in, one ranked board out. The board ranks every
 // protocol that records no token in the snapshot and is not a wrapped, staked,
@@ -17,7 +17,7 @@
 // per protocol:
 //
 //   implied = TVL x category multiple
-//           x sublinear scale      (TVL / $100M)^-0.08, clamped [0.55, 1.30]
+//           x sublinear scale      (TVL / $100M)^-0.12, clamped [0.55, 1.30]
 //           x growth factor        1 + 0.35 * tanh(change_7d / 25)
 //           x log-age maturity     0.72 + 0.28 * log1p(age) / log1p(1825)
 //           x chain breadth        1 + 0.02 * log2(1 + chains)
@@ -55,22 +55,24 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'Compass v5';
+export const MODEL_VERSION = 'Compass v6';
 
 export const MODEL = {
   comp_min_tvl_usd: 10_000_000,
   ratio_winsor_low: 0.01,
   ratio_winsor_high: 2.0,
-  // Chosen by leave-one-out validation on the 101 live protocols: k=20/10
-  // beat k=10/5 on every LOO metric (median |log10 error| 0.641 vs 0.658,
-  // within-2x 26.7% vs 22.8%, Spearman 0.341 vs 0.332) and lifts category
-  // comps above the global-median baseline on within-2x.
-  shrink_k_strong: 20,
-  shrink_k_weak: 10,
+  // Chosen by leave-one-out validation on the 101 live protocols. v6 combo
+  // (k=30/15 + trimmed geometric mean + sublinear 0.12) vs v5 (k=20/10):
+  // median |log10 error| 0.614 -> 0.595, within-2x 26.7% -> 27.7%,
+  // Spearman 0.354 -> 0.364, top-10 precision held at 7; the board-relevant
+  // category subset improves on all four too. Small, direction-consistent
+  // steps — the comps floor (0.450 dex of irreducible dispersion) is near.
+  shrink_k_strong: 30,
+  shrink_k_weak: 15,
   strong_below_n: 5,
   multiple_floor: 0.03,
   multiple_cap: 0.85,
-  sublinear_exponent: 0.08,
+  sublinear_exponent: 0.12,
   sublinear_reference_usd: 100_000_000,
   sublinear_floor: 0.55,
   sublinear_cap: 1.3,
@@ -162,10 +164,12 @@ export function buildComps(snapshot: Snapshot): CompTable {
   for (const [category, ratios] of grouped) {
     const med = median(ratios);
     const k = ratios.length < MODEL.strong_below_n ? MODEL.shrink_k_strong : MODEL.shrink_k_weak;
-    // Geometric mean with shrinkage in log space: chosen over the shrunk
-    // median by leave-one-out validation (median |log10 error| 0.614 vs
-    // 0.641, Spearman 0.354 vs 0.341, within-2x equal at 26.7%).
-    const logGeo = ratios.reduce((s, r) => s + Math.log10(r), 0) / ratios.length;
+    // Trimmed geometric mean with shrinkage in log space (v6: with 5+
+    // comps the min and max ratio are dropped first, so one extreme peer
+    // cannot drag a category). Chosen by leave-one-out validation.
+    const sorted = [...ratios].sort((a, b) => a - b);
+    const used = sorted.length >= 5 ? sorted.slice(1, -1) : sorted;
+    const logGeo = used.reduce((s, r) => s + Math.log10(r), 0) / used.length;
     const multiple = clamp(10 ** ((ratios.length * logGeo + k * Math.log10(globalMedian)) / (ratios.length + k)), MODEL.multiple_floor, MODEL.multiple_cap);
     byCategory.set(category, { category, live_n: ratios.length, median_ratio: round4(med), multiple: round4(multiple) });
   }
@@ -256,6 +260,9 @@ export interface BoardRow {
   readiness: number;
   farm_score: number;
   launch_probability: number;
+  // Present only when listed_at is missing: the probability with the
+  // missing-listing-date adjustment switched off (disclosure counterfactual).
+  launch_probability_no_missing_flag?: number;
   expected_value_usd: number;
   farm_capital_usd: number;
   model: {
@@ -504,12 +511,15 @@ function launchFeatures(p: SnapshotProtocol, snapshot: Snapshot, ctx: LaunchCont
     momentum,
     Math.log2(1 + p.chains.length),
     ctx.baseRate,
-    // Feature set chosen by 5-fold CV (AUC 0.704 -> 0.756, Brier 0.215 ->
-    // 0.200). The two missingness flags are honest snapshot signal: a
-    // protocol DefiLlama tracks with a listing date and a 7-day print is
-    // likelier to have a token on record. Disclosed, not hidden.
+    // Feature set chosen by 5-fold CV (AUC 0.704 -> 0.757, Brier 0.215 ->
+    // 0.200). The missing-listing-date flag is the strongest single feature
+    // and its sign surprises: protocols with no listing date on record are
+    // mostly older listings DefiLlama backfilled without a date, and 78.8%
+    // of them record a token (vs 50.7% with a date) — an age proxy, not a
+    // data-quality penalty. A "7d change missing" flag was tested and
+    // dropped in v6: only 4 such protocols exist, its fold coefficients
+    // flipped sign, and removing it raised CV AUC.
     age === null ? 1 : 0,
-    p.change_7d === null ? 1 : 0,
     ctx.tvlVsCategoryLog,
     ctx.catTvlShareLog,
     ctx.catSizeLog,
@@ -518,10 +528,10 @@ function launchFeatures(p: SnapshotProtocol, snapshot: Snapshot, ctx: LaunchCont
 
 const LAUNCH_FEATURES = [
   'log TVL', 'age score', '7d momentum (tanh)', 'log chain count', 'category token base rate',
-  'listing date missing', '7d change missing', 'TVL vs category average (log)', 'category TVL share (log)', 'category size (log)',
+  'listing date missing', 'TVL vs category average (log)', 'category TVL share (log)', 'category size (log)',
 ];
 
-export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probability: (p: SnapshotProtocol) => number } {
+export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probability: (p: SnapshotProtocol) => number; probabilityNoMissingFlag: (p: SnapshotProtocol) => number } {
   const all = snapshot.protocols;
   const label = (p: SnapshotProtocol): number => (recordsNoToken(p) ? 0 : 1);
   const globalRate = all.reduce((s, p) => s + label(p), 0) / all.length;
@@ -612,6 +622,14 @@ export function fitLaunchModel(snapshot: Snapshot): { model: LaunchModel; probab
       calibration,
     },
     probability: (p) => clamp(predict(full, launchFeatures(p, snapshot, context(p))), 0.01, 0.99),
+    // Counterfactual for disclosure: same protocol with the
+    // missing-listing-date flag switched off, so a detail view can show how
+    // much of the probability that one adjustment carries.
+    probabilityNoMissingFlag: (p) => {
+      const x = launchFeatures(p, snapshot, context(p));
+      x[5] = 0;
+      return clamp(predict(full, x), 0.01, 0.99);
+    },
   };
 }
 
@@ -685,7 +703,9 @@ export function validateComps(snapshot: Snapshot, comps: CompTable): CompsValida
     } else {
       const ratios = peers.map((x) => winsorise(x.mcap_usd! / x.tvl_usd));
       const k = peers.length < MODEL.strong_below_n ? MODEL.shrink_k_strong : MODEL.shrink_k_weak;
-      const logGeo = ratios.reduce((s, r) => s + Math.log10(r), 0) / ratios.length;
+      const sorted = [...ratios].sort((a, b) => a - b);
+      const used = sorted.length >= 5 ? sorted.slice(1, -1) : sorted;
+      const logGeo = used.reduce((s, r) => s + Math.log10(r), 0) / used.length;
       multiple = clamp(10 ** ((peers.length * logGeo + k * Math.log10(comps.global_median)) / (peers.length + k)), MODEL.multiple_floor, MODEL.multiple_cap);
     }
     const f = factors(p);
@@ -819,6 +839,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       readiness: v.readiness,
       farm_score: Math.round(0.55 * v.readiness + 0.45 * percentile * 100),
       launch_probability: round4(launch.probability(p)),
+      ...(p.listed_at === null ? { launch_probability_no_missing_flag: round4(launch.probabilityNoMissingFlag(p)) } : {}),
       expected_value_usd: Math.round(v.implied * launch.probability(p)),
       farm_capital_usd: capitalFor(p),
       model: {
