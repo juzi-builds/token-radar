@@ -1,4 +1,4 @@
-// Compass v6 — the token launch radar's valuation model.
+// Compass v7 — the token launch radar's valuation model (v6 pricing; v7 dashboard polish).
 //
 // One sealed DefiLlama snapshot in, one ranked board out. The board ranks every
 // protocol that records no token in the snapshot and is not a wrapped, staked,
@@ -55,7 +55,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'Compass v6';
+export const MODEL_VERSION = 'Compass v7';
 
 export const MODEL = {
   comp_min_tvl_usd: 10_000_000,

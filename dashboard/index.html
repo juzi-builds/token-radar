@@ -28,7 +28,7 @@
 </div>
 <form class="controls" id="controls">
 <label class="ctl grow">Search
-<input type="search" id="f-search" placeholder="Name or slug…" autocomplete="off">
+<input type="search" id="f-search" placeholder="Name or slug…">
 </label>
 <label class="ctl">Category
 <select id="f-category"></select>
@@ -92,7 +92,7 @@
 <tbody id="board-body"></tbody>
 </table>
 </div>
-<p class="mini-note">Click any row for its detail view: the full pricing breakdown and the step-by-step farm plan with costs and times.</p>
+<p class="mini-note">Click any row — or tab to it and press Enter — for its detail view: the full pricing breakdown and the step-by-step farm plan with costs and times. Each detail has a shareable #/p/&lt;slug&gt; address.</p>
 </section>
 <section class="panel detail-panel" id="detail" aria-label="Protocol detail" hidden></section>
 <section class="panel model-panel" aria-label="How the implied value is priced">
@@ -102,17 +102,17 @@
 </div>
 <div class="formula" id="formula"></div>
 <div class="sandbox" id="sandbox">
-<div class="sb-title">Model sandbox <span>— drag a slider to reprice all 198 rows live and watch the ranks move. The submitted board.json keeps Compass v6; this is for testing how much the ranking leans on each factor.</span></div>
+<div class="sb-title">Model sandbox <span>— drag a slider to reprice all 198 rows live and watch the ranks move. The submitted board.json keeps Compass v7; this is for testing how much the ranking leans on each factor.</span></div>
 <label class="sb-ctl">Growth weight <output id="sb-growth-out">0.35</output>
 <input type="range" id="sb-growth" min="0" max="0.8" step="0.05" value="0.35">
 </label>
-<label class="sb-ctl">Sublinear TVL exponent <output id="sb-sub-out">0.08</output>
-<input type="range" id="sb-sub" min="0" max="0.2" step="0.01" value="0.08">
+<label class="sb-ctl">Sublinear TVL exponent <output id="sb-sub-out">0.12</output>
+<input type="range" id="sb-sub" min="0" max="0.2" step="0.01" value="0.12">
 </label>
 <label class="sb-ctl">Age maturity range <output id="sb-age-out">0.28</output>
 <input type="range" id="sb-age" min="0" max="0.5" step="0.02" value="0.28">
 </label>
-<button class="sb-reset" id="sb-reset" type="button">Reset to Compass v6</button>
+<button class="sb-reset" id="sb-reset" type="button">Reset to Compass v7</button>
 <span class="sb-active" id="sb-active" hidden>Sandbox active — board shows sandbox prices</span>
 <div class="sb-title" id="stability-note" style="font-weight:400;color:var(--muted)"></div>
 </div>
@@ -130,11 +130,12 @@
 </div>
 </div>
 <h3 class="spaced">Does the model hold up out of sample?</h3>
-<p class="mini-note">Two honest tests, both computed from the sealed snapshot at build time. First, the comps pricing is run leave-one-out on the live tokens: each live market cap is predicted from its category multiple recomputed without it, through the same factor chain the board uses. Second, the launch-probability model (a logistic fit on the snapshot's own token records) is scored by 5-fold cross-validation. Crypto market-cap-to-TVL ratios are genuinely dispersed, so the bands are wide on purpose — the radar's job is ordering plausible launch scale, not pretending to price a token to the dollar.</p>
+<p class="mini-note">Two honest tests, both computed from the sealed snapshot at build time. First, comps pricing runs leave-one-out on the live tokens: each market cap is predicted from its category multiple recomputed without it, through the same factor chain the board uses. Second, the launch-probability model (a logistic fit on the snapshot's own token records) is scored by 5-fold cross-validation. Market-cap-to-TVL ratios are genuinely dispersed, so the bands are wide on purpose — the radar orders plausible launch scale; it does not pretend to price a token to the dollar.</p>
 <div class="validation-grid">
 <div>
 <div id="validation-metrics"></div>
 <div id="validation-scatter"></div>
+<div id="prob-dist"></div>
 </div>
 <div>
 <h3>Launch probability — fitted, not asserted</h3>
@@ -148,12 +149,12 @@
 <section class="panel ledger-panel" aria-label="Full snapshot ledger">
 <div class="panel-head">
 <h2>The full ledger — all 758 snapshot protocols</h2>
-<p class="panel-sub">Every protocol in the sealed snapshot, classified: ranked on the board, used as a live comp, or set aside with the reason. Nothing is silently dropped.</p>
+<p class="panel-sub">Every protocol in the sealed snapshot, classified: ranked on the board, used as a live comp, or set aside with the reason. Nothing is silently dropped; ranked rows open their board detail.</p>
 </div>
 <div class="ledger-counts" id="ledger-counts"></div>
 <form class="controls" id="ledger-controls">
 <label class="ctl grow">Search ledger
-<input type="search" id="l-search" placeholder="Name or slug…" autocomplete="off">
+<input type="search" id="l-search" placeholder="Name or slug…">
 </label>
 <label class="ctl">Class
 <select id="l-class">
@@ -172,7 +173,7 @@
 <section class="panel live-panel" aria-label="Live token comps">
 <div class="panel-head">
 <h2>Live tokens — the comps, kept apart</h2>
-<p class="panel-sub">These protocols already trade, so the market prices them and the board never ranks them. Their market-cap-to-TVL ratios are what the model above is calibrated on.</p>
+<p class="panel-sub">These already trade, so the market prices them and the board never ranks them; their market-cap-to-TVL ratios calibrate the model above.</p>
 </div>
 <div class="table-wrap"><table class="live" id="live-table"></table></div>
 </section>
