@@ -183,9 +183,13 @@
       var g = r.change_7d;
       var gCls = g === null ? '' : g >= 0 ? 'up' : 'down';
       var rankCell = evView ? (idx + 1) : v.rank;
+      var sub = r.slug + (evView ? ' · implied #' + r.rank : '') + (sandboxActive() ? ' · Compass #' + r.rank : ''), chs = '', ci = 0;
+      if (sub.length > 40) sub = r.slug.slice(0, 39 - sub.length + r.slug.length) + '…' + sub.slice(r.slug.length);
+      while (ci < r.chains.length && sub.length + chs.length + r.chains[ci].length < (ci ? 32 : 34)) { chs += (ci ? ', ' : '') + r.chains[ci]; ci++; }
+      if (ci) sub += ' · ' + chs + (r.chains.length > ci ? ' +' + (r.chains.length - ci) : '');
       return '<tr tabindex="0" data-slug="' + esc(r.slug) + '" aria-label="Open detail for ' + esc(r.name) + '"' + (state.selected === r.slug ? ' class="selected"' : '') + '>' +
         '<td><span class="rank' + (rankCell <= 3 ? ' top' : '') + '">' + rankCell + '</span></td>' +
-        '<td><span class="proto-name">' + esc(r.name) + '</span>' + tierBadge(r) + '<span class="proto-slug">' + esc(r.slug) + (evView ? ' · implied #' + r.rank : '') + (sandboxActive() ? ' · Compass #' + r.rank : '') + ' · ' + esc(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</span></td>' +
+        '<td><span class="proto-name">' + esc(r.name) + '</span>' + tierBadge(r) + '<span class="proto-slug">' + esc(sub) + '</span></td>' +
         '<td>' + esc(r.category || 'Uncategorised') + '</td>' +
         '<td>' + money(r.tvl_usd) + '</td>' +
         '<td class="' + gCls + '">' + pct(g) + '</td>' +
@@ -358,7 +362,7 @@
     var pts = V.points;
     var lo = Math.min.apply(null, pts.map(function (p) { return Math.log10(Math.min(p.actual_usd, p.predicted_usd)); }));
     var hi = Math.max.apply(null, pts.map(function (p) { return Math.log10(Math.max(p.actual_usd, p.predicted_usd)); }));
-    var W = 520, H = 340, pad = 44;
+    var W = 520, H = 340, pad = 56;
     var X = function (v) { return pad + ((v - lo) / (hi - lo)) * (W - pad - 12); };
     var Y = function (v) { return H - pad - ((v - lo) / (hi - lo)) * (H - pad - 12); };
     var d2 = Math.log10(2);
@@ -376,7 +380,7 @@
     });
     svg += '<text x="' + (W - 10) + '" y="' + (H - 12) + '"' + T11 + ' text-anchor="end">actual market cap →</text>';
     svg += '<text x="12" y="18"' + T11 + '>predicted (leave-one-out) ↑</text>';
-    svg += '<text x="' + (X(hi) - 4) + '" y="' + (Y(hi) + 16) + '" fill="#e8b64c" font-size="11" text-anchor="end">exact</text></svg>';
+    svg += '<text x="' + (X(hi) - 8) + '" y="' + (Y(hi) + 28) + '" fill="#e8b64c" font-size="11" text-anchor="end">exact</text></svg>';
     $('validation-scatter').innerHTML = svg + '<p class="mini-note">Each dot is a live token priced without seeing itself; dashed lines are the 2x corridor. The spread is the uncertainty the board\'s ×' + M.band_low + '–×' + M.band_high + ' bands carry.</p>';
     var L = R.launch_model;
     $('launch-note').textContent = 'Logistic regression on all ' + L.trained_on + ' snapshot protocols (label: records a token). 5-fold CV AUC ' + L.auc + ', Brier ' + L.brier + ' vs a ' + Math.round(L.base_rate * 100) + '% base rate; features chosen by that CV (5 scored AUC 0.704, the shipped 9 score ' + L.auc + '). Strongest feature, counterintuitively: a missing listing date raises the probability — DefiLlama backfilled older listings without dates and 79% of those record a token, so it acts as an age proxy; detail views disclose its effect per protocol. The category base rate is leave-one-out.';

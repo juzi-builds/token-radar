@@ -1,4 +1,4 @@
-// Token Launch Radar — Compass v7 (Node 22, standard library only).
+// Token Launch Radar — Compass v8 (Node 22, standard library only).
 //
 // Reads the sealed snapshot (/input/snapshot.json, or --input <file|dir>),
 // prices every pre-token protocol from the snapshot's own live-token comps

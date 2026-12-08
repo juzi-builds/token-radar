@@ -1,4 +1,4 @@
-// Compass v7 — the token launch radar's valuation model (v6 pricing; v7 dashboard polish).
+// Compass v8 — the token launch radar's valuation model (v6 pricing; v7/v8 dashboard polish).
 //
 // One sealed DefiLlama snapshot in, one ranked board out. The board ranks every
 // protocol that records no token in the snapshot and is not a wrapped, staked,
@@ -55,7 +55,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'Compass v7';
+export const MODEL_VERSION = 'Compass v8';
 
 export const MODEL = {
   comp_min_tvl_usd: 10_000_000,
@@ -445,7 +445,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, readiness: nu
     `${play.second} Cost: $${capital - Math.round(capital * 0.6)} of capital and ${gas} per transaction. Time: 15 minutes, about a week after step 2.`,
     `${play.weekly} Keep this cadence for ${weeks} weeks so the wallet is active across several snapshots. Cost: ${gas} a week. Time: 10 minutes a week.`,
     secondChain
-      ? `Repeat a small $${Math.round(capital * 0.2)} position on ${secondChain}, the second of ${p.name}'s ${p.chains.length} chains, so the farm is not a single-chain snapshot. Cost: $${Math.round(capital * 0.2)} of capital and ${gasFor(secondChain)} per transaction. Time: 15 minutes.`
+      ? `Repeat a small $${Math.round(capital * 0.2)} position on ${secondChain}, the second of ${p.name}'s ${p.chains.length} chains, so the farm is not a single-chain snapshot — funded by trimming step 3's add-on, so the plan still deploys $${capital} in total. Cost: $${Math.round(capital * 0.2)} of the plan's capital (moved, not added) and ${gasFor(secondChain)} per transaction. Time: 15 minutes.`
       : `Hold the full position for at least ${hold} days without withdrawing, so the activity spans more than one snapshot window. Cost: the $${capital} stays deployed and earns whatever the position earns. Time: ${hold} days.`,
     `${play.risk} Cost: nothing but attention; a $25 buffer stays in the wallet for emergencies. Time: 5 minutes a week.`,
     `Keep a farm log of the wallet, dates, amounts and transaction hashes. When ${p.name} announces a token or a claim, claim only from links on its own site, never pay to claim, and revoke token approvals afterwards. Cost: no fee to check; ${gas} to claim or revoke. Time: 10 minutes at claim, 5 minutes per log entry.`,
